@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Air Screens</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#000;color:#fff;font:14px system-ui}
+#root{display:flex;height:100%}
+.eye{position:relative;flex:1;overflow:hidden;touch-action:none}
+video,canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none}
+canvas{z-index:5}
+.win{position:absolute;z-index:2;background:#181a20ee;border-radius:12px;overflow:hidden;display:flex;flex-direction:column}
+.bar{padding:7px 10px;touch-action:none}
+iframe{border:0;width:100%;flex:1}
+.tools{position:absolute;bottom:8px;left:0;right:0;z-index:3;display:flex;justify-content:center;gap:6px}
+button{background:#222c;color:#fff;border:1px solid #fff5;border-radius:20px;padding:9px 12px}
+button.on{background:#0bd;color:#000}
+#start{position:fixed;inset:0;margin:auto;width:220px;height:60px;z-index:9;font-size:17px}
+</style></head><body>
+<div id="root"></div><button id="start">Start camera</button>
+<script type="module">
+const V='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+const root=document.getElementById('root'),start=document.getElementById('start');
+const wins=[
+ {name:'📈 Stocks',src:'https://s.tradingview.com/widgetembed/?symbol=NASDAQ%3AAAPL&interval=D&theme=dark',x:.04,y:.08,s:.55,on:true},
+ {name:'▶ YouTube',src:'https://www.youtube.com/embed/aqz-KE-bpKQ?playsinline=1',x:.4,y:.45,s:.55,on:true}
+];
+const tools=[['📈',()=>wins[0].on=!wins[0].on],['▶',()=>wins[1].on=!wins[1].on],
+ ['✏️ Draw',()=>drawing=!drawing],['Clear',()=>strokes=[]],['VR',()=>{stereo=!stereo;build()}]];
+let eyes=[],stream,drawing=false,stereo=false,strokes=[],hands=[],grab=[{},{}],landmarker,last=-1;
+
+function build(){
+ root.innerHTML='';
+ eyes=Array.from({length:stereo?2:1},()=>{
+  const el=document.createElement('div');el.className='eye';root.append(el);
+  const v=document.createElement('video');v.muted=v.playsInline=v.autoplay=true;v.srcObject=stream;
+  const c=document.createElement('canvas');el.append(v,c);
+  const w=wins.map(o=>{
+   const d=document.createElement('div');d.className='win';
+   d.innerHTML=`<div class="bar">${o.name}</div><iframe src="${o.src}" allow="autoplay; encrypted-media"></iframe>`;
+   el.append(d);
+   const b=d.firstChild;
+   b.onpointerdown=e=>{b.setPointerCapture(e.pointerId);const sx=e.clientX-o.x*el.clientWidth,sy=e.clientY-o.y*el.clientHeight;
+    b.onpointermove=m=>{o.x=(m.clientX-sx)/el.clientWidth;o.y=(m.clientY-sy)/el.clientHeight};
+    b.onpointerup=b.onpointercancel=()=>b.onpointermove=null};
+   return d});
+  const t=document.createElement('div');t.className='tools';
+  const btn=tools.map(([n,f])=>{const b=document.createElement('button');b.textContent=n;b.onclick=f;t.append(b);return b});
+  el.append(t);
+  return{el,v,c,w,btn}});
+}
+
+const inside=(el,x,y)=>{const r=el.getBoundingClientRect(),p=eyes[0].el.getBoundingClientRect();
+ return x>=r.left-p.left&&x<=r.right-p.left&&y>=r.top-p.top&&y<=r.bottom-p.top};
+
+function gesture(lm,i){
+ const {v,el}=eyes[0],W=el.clientWidth,H=el.clientHeight,vw=v.videoWidth,vh=v.videoHeight;
+ const k=Math.max(W/vw,H/vh);
+ const pts=lm.map(p=>({x:p.x*vw*k-(vw*k-W)/2,y:p.y*vh*k-(vh*k-H)/2}));
+ const dist=(a,b)=>Math.hypot(pts[a].x-pts[b].x,pts[a].y-pts[b].y);
+ const g=grab[i],ratio=dist(4,8)/dist(0,9),pinch=ratio<(g.down?.45:.3);
+ const x=(pts[4].x+pts[8].x)/2,y=(pts[4].y+pts[8].y)/2;
+ if(pinch&&!g.down){
+  const b=eyes[0].btn.findIndex(b=>inside(b,x,y));
+  if(b>=0)tools[b][1]();
+  else{
+   g.win=[1,0].find(n=>wins[n].on&&inside(eyes[0].w[n],x,y));
+   if(g.win!==undefined){g.dx=x/W-wins[g.win].x;g.dy=y/H-wins[g.win].y}
+   else if(drawing){g.line=[];strokes.push(g.line)}
+  }
+ }
+ if(pinch){
+  const other=grab[1-i];
+  if(g.win!==undefined){
+   const o=wins[g.win];
+   if(other.down&&other.win===g.win){
+    const d=Math.hypot(x-other.x,y-other.y)/W;
+    if(g.d)o.s=Math.min(1.2,Math.max(.3,o.s*d/g.d));
+    g.d=d;
+   }else{o.x=x/W-g.dx;o.y=y/H-g.dy;g.d=0}
+  }
+  g.line?.push([x/W,y/H]);
+ }else{g.win=g.line=undefined;g.d=0}
+ Object.assign(g,{down:pinch,x,y});
+ return{pts,x,y,pinch};
+}
+
+function frame(){
+ const {v}=eyes[0];
+ if(landmarker&&v.videoWidth&&v.currentTime!==last){
+  last=v.currentTime;
+  const found=landmarker.detectForVideo(v,performance.now()).landmarks;
+  hands=found.map(gesture);
+  for(let i=found.length;i<2;i++)grab[i]={};
+ }
+ for(const e of eyes){
+  const W=e.el.clientWidth,H=e.el.clientHeight;
+  wins.forEach((o,n)=>Object.assign(e.w[n].style,{display:o.on?'flex':'none',left:o.x*W+'px',top:o.y*H+'px',width:o.s*W+'px',height:o.s*W*.75+'px'}));
+  e.btn[2].classList.toggle('on',drawing);
+  if(e.c.width!==W||e.c.height!==H){e.c.width=W;e.c.height=H}
+  const c=e.c.getContext('2d');c.clearRect(0,0,W,H);
+  c.strokeStyle='#f36';c.lineWidth=5;c.lineCap=c.lineJoin='round';
+  for(const s of strokes){c.beginPath();s.forEach(([x,y])=>c.lineTo(x*W,y*H));c.stroke()}
+  for(const h of hands){
+   c.fillStyle='#fff';
+   for(const p of h.pts){c.beginPath();c.arc(p.x,p.y,3,0,7);c.fill()}
+   c.fillStyle=h.pinch?'#0df':'#fff8';c.beginPath();c.arc(h.x,h.y,9,0,7);c.fill();
+  }
+ }
+ requestAnimationFrame(frame);
+}
+
+start.onclick=async()=>{
+ try{
+  start.textContent='Loading…';
+  stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:1280},height:{ideal:720}}});
+  build();frame();
+  document.documentElement.requestFullscreen?.().catch(()=>{});
+  start.textContent='Loading hand tracking…';
+  const {HandLandmarker,FilesetResolver}=await import(V+'/vision_bundle.mjs');
+  landmarker=await HandLandmarker.createFromOptions(await FilesetResolver.forVisionTasks(V+'/wasm'),{
+   baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'},
+   runningMode:'VIDEO',numHands:2});
+  start.remove();
+ }catch(err){start.textContent='Error: '+err.name+' '+err.message;start.style.height='auto'}
+};
+</script></body></html>
