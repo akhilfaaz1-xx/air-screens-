@@ -7,12 +7,14 @@ html,body{margin:0;height:100%;overflow:hidden;background:#000;color:#fff;font:1
 #root{display:flex;height:100%}
 .eye{position:relative;flex:1;overflow:hidden;touch-action:none}
 video,canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none}
-canvas{z-index:5}
-.win{position:absolute;z-index:2;background:#181a20ee;border-radius:12px;overflow:hidden;display:flex;flex-direction:column}
-.bar{padding:7px 10px;touch-action:none}
+canvas{z-index:100000}
+.win{position:absolute;left:0;top:0;z-index:2;background:#2a2c35d9;border:1px solid #fff4;border-radius:22px;box-shadow:0 12px 40px #0008;overflow:hidden;display:flex;flex-direction:column;will-change:transform}
+.win.held{border-color:#fff;box-shadow:0 20px 60px #000c}
+textarea,.clock{flex:1;width:100%;box-sizing:border-box;border:0;background:#111;color:#fff;font:18px system-ui;padding:10px}.clock{display:grid;place-items:center;font-size:34px}
+.bar{padding:9px 14px;text-align:center;touch-action:none}
 iframe{border:0;width:100%;flex:1}
-.tools{position:absolute;bottom:8px;left:0;right:0;z-index:3;display:flex;justify-content:center;gap:6px}
-button{background:#222c;color:#fff;border:1px solid #fff5;border-radius:20px;padding:9px 12px}
+.tools{position:absolute;bottom:8px;left:0;right:0;z-index:99999;display:flex;justify-content:center;flex-wrap:wrap;gap:5px}
+button{background:#222c;color:#fff;border:1px solid #fff5;border-radius:20px;padding:8px 11px}
 button.on{background:#0bd;color:#000}
 #start{position:fixed;inset:0;margin:auto;width:220px;height:60px;z-index:9;font-size:17px}
 </style></head><body>
@@ -20,12 +22,19 @@ button.on{background:#0bd;color:#000}
 <script type="module">
 const V='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
 const root=document.getElementById('root'),start=document.getElementById('start');
+const app=(name,src,x,y,on)=>({name,src,x,y,s:.45,on,cx:x,cy:y,cs:.45,z:2});
 const wins=[
- {name:'📈 Stocks',src:'https://s.tradingview.com/widgetembed/?symbol=NASDAQ%3AAAPL&interval=D&theme=dark',x:.04,y:.08,s:.55,on:true},
- {name:'▶ YouTube',src:'https://www.youtube.com/embed/aqz-KE-bpKQ?playsinline=1',x:.4,y:.45,s:.55,on:true}
+ app('📈 Stocks','https://s.tradingview.com/widgetembed/?symbol=NASDAQ%3AAAPL&interval=D&theme=dark',.03,.06,true),
+ app('▶ YouTube','https://www.youtube.com/embed/aqz-KE-bpKQ?playsinline=1',.52,.06,true),
+ app('🗺 Maps','https://maps.google.com/maps?q=India&z=4&output=embed',.1,.2),
+ app('🎵 Music','https://open.spotify.com/embed/playlist/37i9dQZF1DXcBWIGoYBM5M',.4,.2),
+ app('📚 Wiki','https://en.m.wikipedia.org',.2,.15),
+ app('📝 Notes','notes',.3,.25),
+ app('🕒 Clock','clock',.5,.3)
 ];
-const tools=[['📈',()=>wins[0].on=!wins[0].on],['▶',()=>wins[1].on=!wins[1].on],
- ['✏️ Draw',()=>drawing=!drawing],['Clear',()=>strokes=[]],['VR',()=>{stereo=!stereo;build()}]];
+let top_=2;
+const tools=[...wins.map(o=>[o.name.split(' ')[0],()=>{o.on=!o.on;o.z=++top_}]),
+ ['✏️',()=>drawing=!drawing],['Clear',()=>strokes=[]],['VR',()=>{stereo=!stereo;build()}]];
 let eyes=[],stream,drawing=false,stereo=false,strokes=[],hands=[],grab=[{},{}],landmarker,last=-1;
 
 function build(){
@@ -36,10 +45,15 @@ function build(){
   const c=document.createElement('canvas');el.append(v,c);
   const w=wins.map(o=>{
    const d=document.createElement('div');d.className='win';
-   d.innerHTML=`<div class="bar">${o.name}</div><iframe src="${o.src}" allow="autoplay; encrypted-media"></iframe>`;
+   d.innerHTML=`<div class="bar">${o.name}</div>`;
    el.append(d);
    const b=d.firstChild;
-   b.onpointerdown=e=>{b.setPointerCapture(e.pointerId);const sx=e.clientX-o.x*el.clientWidth,sy=e.clientY-o.y*el.clientHeight;
+   d.load=()=>{if(d.children[1])return;
+    if(o.src==='notes'){const t=document.createElement('textarea');t.value=o.text||'';t.placeholder='Type here';
+     t.oninput=()=>{o.text=t.value;eyes.forEach(e=>{const a=e.el.querySelector('textarea');if(a&&a!==t)a.value=t.value})};d.append(t)}
+    else if(o.src==='clock'){const c=document.createElement('div');c.className='clock';d.append(c)}
+    else{const f=document.createElement('iframe');f.src=o.src;f.allow='autoplay; encrypted-media';d.append(f)}};
+   b.onpointerdown=e=>{b.setPointerCapture(e.pointerId);o.z=++top_;const sx=e.clientX-o.x*el.clientWidth,sy=e.clientY-o.y*el.clientHeight;
     b.onpointermove=m=>{o.x=(m.clientX-sx)/el.clientWidth;o.y=(m.clientY-sy)/el.clientHeight};
     b.onpointerup=b.onpointercancel=()=>b.onpointermove=null};
    return d});
@@ -63,8 +77,8 @@ function gesture(lm,i){
   const b=eyes[0].btn.findIndex(b=>inside(b,x,y));
   if(b>=0)tools[b][1]();
   else{
-   g.win=[1,0].find(n=>wins[n].on&&inside(eyes[0].w[n],x,y));
-   if(g.win!==undefined){g.dx=x/W-wins[g.win].x;g.dy=y/H-wins[g.win].y}
+   g.win=wins.map((o,n)=>n).filter(n=>wins[n].on&&inside(eyes[0].w[n],x,y)).sort((a,b)=>wins[b].z-wins[a].z)[0];
+   if(g.win!==undefined){const o=wins[g.win];o.z=++top_;g.dx=x/W-o.x;g.dy=y/H-o.y;g.size=dist(0,9);g.s=o.s}
    else if(drawing){g.line=[];strokes.push(g.line)}
   }
  }
@@ -76,7 +90,12 @@ function gesture(lm,i){
     const d=Math.hypot(x-other.x,y-other.y)/W;
     if(g.d)o.s=Math.min(1.2,Math.max(.3,o.s*d/g.d));
     g.d=d;
-   }else{o.x=x/W-g.dx;o.y=y/H-g.dy;g.d=0}
+   }else{
+    if(g.d){g.dx=x/W-o.x;g.dy=y/H-o.y;g.size=dist(0,9);g.s=o.s;g.d=0}
+    const s=Math.min(1.2,Math.max(.2,g.s*Math.pow(dist(0,9)/g.size,1.3))),grow=s-o.s;
+    o.s=s;g.dx+=grow*g.dx/(s-grow);g.dy+=grow*g.dy/(s-grow);
+    o.x=x/W-g.dx;o.y=y/H-g.dy;
+   }
   }
   g.line?.push([x/W,y/H]);
  }else{g.win=g.line=undefined;g.d=0}
@@ -92,10 +111,19 @@ function frame(){
   hands=found.map(gesture);
   for(let i=found.length;i<2;i++)grab[i]={};
  }
+ const now=performance.now(),a=1-Math.exp(-(now-(frame.t||now))/60);frame.t=now;
+ for(const o of wins){o.cx+=(o.x-o.cx)*a;o.cy+=(o.y-o.cy)*a;o.cs+=(o.s-o.cs)*a}
  for(const e of eyes){
   const W=e.el.clientWidth,H=e.el.clientHeight;
-  wins.forEach((o,n)=>Object.assign(e.w[n].style,{display:o.on?'flex':'none',left:o.x*W+'px',top:o.y*H+'px',width:o.s*W+'px',height:o.s*W*.75+'px'}));
-  e.btn[2].classList.toggle('on',drawing);
+  wins.forEach((o,n)=>{const d=e.w[n];
+   d.style.display=o.on?'flex':'none';if(!o.on)return;d.load();
+   d.style.width=o.cs*W+'px';d.style.height=o.cs*W*.7+'px';d.style.zIndex=o.z;
+   d.style.transform=`translate3d(${o.cx*W}px,${o.cy*H}px,0)`;
+   d.classList.toggle('held',grab.some(g=>g.win===n));
+   const c=d.querySelector('.clock');if(c)c.textContent=new Date().toLocaleTimeString();
+   e.btn[n].classList.add('on')});
+  wins.forEach((o,n)=>e.btn[n].classList.toggle('on',!!o.on));
+  e.btn[wins.length].classList.toggle('on',drawing);
   if(e.c.width!==W||e.c.height!==H){e.c.width=W;e.c.height=H}
   const c=e.c.getContext('2d');c.clearRect(0,0,W,H);
   c.strokeStyle='#f36';c.lineWidth=5;c.lineCap=c.lineJoin='round';
@@ -112,13 +140,13 @@ function frame(){
 start.onclick=async()=>{
  try{
   start.textContent='Loading…';
-  stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:1280},height:{ideal:720}}});
+  stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:640},height:{ideal:480}}});
   build();frame();
   document.documentElement.requestFullscreen?.().catch(()=>{});
   start.textContent='Loading hand tracking…';
   const {HandLandmarker,FilesetResolver}=await import(V+'/vision_bundle.mjs');
   landmarker=await HandLandmarker.createFromOptions(await FilesetResolver.forVisionTasks(V+'/wasm'),{
-   baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'},
+   baseOptions:{delegate:'GPU',modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'},
    runningMode:'VIDEO',numHands:2});
   start.remove();
  }catch(err){start.textContent='Error: '+err.name+' '+err.message;start.style.height='auto'}
